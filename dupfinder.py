@@ -21,7 +21,7 @@ from tkinter import ttk, filedialog, messagebox, font as tkfont
 from collections import defaultdict
 
 APP_NAME = "DupFinder"
-APP_VER = "1.8"
+APP_VER = "1.8.1"
 
 # ---- 小文件扫描区间（v1.7）：1KB ~ 100MB，滑块每 5MB 一档
 SIZE_SCAN_MIN = 1024                  # 1 KB
@@ -590,7 +590,8 @@ class App:
         self._ext_frames = {}     # ext -> 整行 Frame 引用（清理用）
         self.ext_color = {}       # ext -> 着色 tag 名（同扩展名同色）
         self.scan_roots = []      # 最近一次扫描的根目录（供规则重算使用）
-        self._dir_swap_ok = {}    # (from_dir, to_dir) -> 用户是否同意批量套用（仅本次运行）
+        self._dir_swap_ok = {}    # (from_dir, to_dir) -> 已确认批量套用（仅记「是」，仅本次运行）
+        self._swap_touched = {}   # gi -> (from_dir, to_dir) 被批量调整过的组，用于反向恢复
         self._build_ui()
         self._on_mode_change()
         self._on_min_mode()
@@ -662,6 +663,7 @@ class App:
         m_act.add_command(label="全部选中", command=lambda: self.bulk(True))
         m_act.add_command(label="全部取消", command=lambda: self.bulk(False))
         m_act.add_command(label="恢复默认标记", command=self.reset_marks)
+        m_act.add_command(label="重置目录互换偏好", command=self.reset_dir_swap)
         m_act.add_separator()
         m_act.add_command(label="删除到回收站", command=self.delete_selected)
         mb.add_cascade(label="操作", menu=m_act)
@@ -715,7 +717,11 @@ class App:
             "  批量套用到其它同时含这两个目录的组（3 份以上的组同样适用）\n"
             "· 只匹配这两个目录下的直接文件，不含子目录；\n"
             "  只含其中一个目录的组不动，避免整组被删空\n"
-            "· 偏好只在本次运行有效，关闭软件即失效，下次扫描重新判定\n\n"
+            "· 偏好只在本次运行有效，关闭软件即失效，下次扫描重新判定\n"
+            "· 可重复执行：选「否」不记账，下次互换仍会再问；再换一次\n"
+            "  仍照常生效。想把批量结果全部撤回，把某组的保留份改回\n"
+            "  默认那份即可（会问是否连带恢复其它组），或点\n"
+            "  「操作 → 恢复默认标记」/「操作 → 重置目录互换偏好」\n\n"
             "判重与保留：\n"
             "· 判重：大小 → 首尾指纹 → MD5 + SHA-256 双重校验\n"
             "· 每组保留固定为「仅保留 1 份」：同组内容相同（文件名、MD5、\n"
@@ -1205,6 +1211,7 @@ class App:
         self.ext_color.clear()
         self.scan_roots = list(roots)
         self._dir_swap_ok.clear()      # 每次扫描重新确认目录偏好（不做持久化）
+        self._swap_touched.clear()
         self._clear_ext_panel()
         self.cancel_event.clear()
         self.scanning = True
@@ -1707,8 +1714,11 @@ class App:
             if not self.item_state.get(cid):
                 free_keep += 1
                 cur_keep = path
-        if free_keep != 1 or not cur_keep or cur_keep == default_keep:
+        if free_keep != 1 or not cur_keep:
             return
+        if cur_keep == default_keep:
+            # 保留份已回到默认份：若本组此前被批量调整过，询问是否一并撤销
+            return self._maybe_undo_dir_swap(gi)
         default_cid = next((c for c, p in g["children"] if p == default_keep), None)
         if default_cid is None or not self.item_state.get(default_cid):
             return                       # 默认保留份没有被改成删除，不算互换
@@ -1734,7 +1744,8 @@ class App:
         if not hit:
             return f"已记录：{to_dir} 优先于 {from_dir}（暂无其它同结构组）"
         key = (from_dir.lower(), to_dir.lower())
-        if key not in self._dir_swap_ok:
+        confirmed = bool(self._dir_swap_ok.get(key))
+        if not confirmed:
             ans = messagebox.askyesno(
                 APP_NAME,
                 "检测到保留 / 删除互换：\n\n"
@@ -1744,10 +1755,13 @@ class App:
                 f"其它 {len(hit)} 个同时含这两个目录的组？\n\n"
                 "· 只影响这两个目录下的文件，不含子目录\n"
                 "· 每组仍只保留 1 份，其它目录的副本继续标删除\n"
-                "· 仅本次运行有效，关闭软件后失效")
-            self._dir_swap_ok[key] = bool(ans)
+                "· 选「否」不记账，下次互换仍会再次询问\n"
+                "· 仅本次运行有效；随时可用\n"
+                "  「操作 → 重置目录互换偏好」清空重来")
             if not ans:
-                return "本次只调整了这一组（未批量套用）"
+                return ("本次只调整了这一组（未批量套用；"
+                        "下次互换会再次询问）")
+            self._dir_swap_ok[key] = True
         done = 0
         for gi in hit:
             g = self.groups[gi]
@@ -1762,11 +1776,76 @@ class App:
                 self.tree.set(cid, "chk", DEL_MARK if want_del else KEEP_MARK)
             g["user_keeps"] = {keep_path}
             self._refresh_group_head(gi)
+            self._swap_touched[gi] = (from_dir, to_dir)   # 供反向恢复
             done += 1
         self._update_counter()
         self._refresh_ext_panel()
-        return (f"已按「{to_dir} 优先于 {from_dir}」批量调整 {done} 个组"
-                f"（仅本次运行有效）")
+        tail = "，沿用本次运行已确认的偏好" if confirmed else ""
+        return (f"已按「{to_dir} 优先于 {from_dir}」批量调整 {done} 个组{tail}"
+                f"（可重复执行；操作 → 重置目录互换偏好 可清空重来）")
+
+    # ---------- 反向恢复（把互换做回默认份，支持反复来回）
+    def _maybe_undo_dir_swap(self, gi):
+        pair = self._swap_touched.get(gi)
+        if not pair:
+            return None
+        from_dir, to_dir = pair
+        others = [g2 for g2, p in self._swap_touched.items()
+                  if p == pair and g2 != gi]
+        if not others:
+            return self._undo_dir_swap(gi)
+        ans = messagebox.askyesno(
+            APP_NAME,
+            "检测到已恢复默认保留份：\n\n"
+            f"  该组当前保留：{self.groups[gi].get('keeps', ('',))[0]}\n\n"
+            f"这一组此前按「{to_dir} 优先于 {from_dir}」批量调整过。\n"
+            f"是否把同样调整过的其它 {len(others)} 个组也一并恢复？\n\n"
+            "· 恢复 = 回到扫描时的默认保留份（路径最短）\n"
+            "· 只影响这些组，其它手动标记保持不变")
+        if not ans:
+            self._swap_touched.pop(gi, None)
+            return "本次只恢复了这一组（其它组保持当前标记）"
+        return self._undo_dir_swap(gi)
+
+    def _undo_dir_swap(self, gi):
+        pair = self._swap_touched.get(gi)
+        if not pair:
+            return None
+        from_dir, to_dir = pair
+        targets = [g2 for g2, p in self._swap_touched.items() if p == pair]
+        done = 0
+        for g2 in targets:
+            g = self.groups[g2]
+            keeps = g.get("keeps") or ()
+            if not keeps:
+                continue
+            default_keep = keeps[0]
+            for cid, p in g["children"]:
+                if self.file_ext.get(cid) in PROTECTED_EXTS:
+                    self.item_state[cid] = False
+                    self.tree.set(cid, "chk", PROTECT_MARK)
+                    continue
+                want_del = (p != default_keep)
+                self.item_state[cid] = want_del
+                self.tree.set(cid, "chk", DEL_MARK if want_del else KEEP_MARK)
+            g["user_keeps"] = {default_keep}
+            self._refresh_group_head(g2)
+            self._swap_touched.pop(g2, None)
+            done += 1
+        self._dir_swap_ok.pop((from_dir.lower(), to_dir.lower()), None)
+        self._update_counter()
+        self._refresh_ext_panel()
+        return (f"已恢复 {done} 个组为默认保留份"
+                f"（撤销「{to_dir} 优先于 {from_dir}」）")
+
+    def reset_dir_swap(self):
+        """清空本次运行累积的目录互换偏好与批量记录，不改动当前标记。"""
+        n = len(self._dir_swap_ok) + len(self._swap_touched)
+        self._dir_swap_ok.clear()
+        self._swap_touched.clear()
+        self.status.configure(
+            text=(f"已清空 {n} 条目录互换偏好，下次互换会重新询问" if n
+                  else "当前没有目录互换偏好（本就每次都会询问）"))
 
     def bulk(self, value):
         for g in self.groups:
@@ -1787,6 +1866,9 @@ class App:
         self._refresh_ext_panel()
 
     def reset_marks(self):
+        # 恢复默认标记 = 同时放弃本次运行的目录互换偏好，之后可重新询问
+        self._dir_swap_ok.clear()
+        self._swap_touched.clear()
         for gi, g in enumerate(self.groups):
             keeps = g.get("keeps", ())
             g["user_keeps"] = set(keeps)
