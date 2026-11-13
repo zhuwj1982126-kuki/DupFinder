@@ -43,7 +43,8 @@ root.withdraw()
 app = D.App(root)
 app.dirs.insert("end", ROOT1)
 app.dirs.insert("end", ROOT2)
-app.min_kb.set("0")
+app.min_mode.set("custom"); app.min_mb_custom.set("0")
+app.keep_rule.set("每个目录各留一份")   # 本测试专测跨目录保留，显式指定规则
 
 D.messagebox.askokcancel = lambda *a, **k: True
 D.messagebox.askyesno = lambda *a, **k: True
@@ -115,9 +116,18 @@ check(len(g_dup["children"]) == 2 and dup_marked == [True],
 # ---- 4. 扩展名面板：.dll 受保护 ----
 check(app.ext_vars[".dll"].get() == "0", ".dll 面板应为未勾选")
 check(app.ext_applied[".dll"] is False, ".dll 的 applied 应为 False")
-info = app._ext_rows.get(".dll")
-check(info is not None and "受保护" in info.cget("text"),
-      f".dll 面板应显示「受保护 · 不参与删除」，实际「{info.cget('text') if info else None}」")
+fr = app._ext_frames.get(".dll")
+txt = ""
+if fr is not None:
+    for w in fr.winfo_children():
+        try:
+            t = w.cget("text")
+        except Exception:
+            t = ""
+        if t:
+            txt = t
+check(fr is not None and "程序文件" in txt,
+      f".dll 面板应标注「程序文件」并禁止整类删除，实际「{txt}」")
 before = [st for st, _ in dll_states()["redundant"]]
 app._on_ext_toggle(".dll")      # 防御：即使被调用也不应产生效果
 check([st for st, _ in dll_states()["redundant"]] == before, "对 .dll 整类操作应被忽略")

@@ -27,7 +27,7 @@ w("c/unique.txt", b"unique file, never in any group")  # 非重复文件，不�
 root = tk.Tk()
 app = D.App(root)
 app.dirs.insert("end", BASE)
-app.min_kb.set("1")
+app.min_mode.set("custom"); app.min_mb_custom.set("0")
 
 app.start_scan()
 deadline = time.time() + 40
@@ -67,13 +67,16 @@ check(app.item_state[b_cid] is False, "手动点击后 2 应变为「保留」")
 app.delete_selected()
 root.update()
 
-check(len(prompts) == 1, "应弹出一次确认框")
+del_prompts = [p for p in prompts if "批量套用" not in str(p)]
+swap_prompts = [p for p in prompts if "批量套用" in str(p)]
+check(len(del_prompts) == 1, f"应弹出一次删除确认框，实际 {len(del_prompts)} 次")
+check(len(swap_prompts) <= 1, f"互换提示最多一次，实际 {len(swap_prompts)} 次")
 check(deleted == [a_path], f"实际删除清单应只有手动标记的 1（{a_path}），实际 {deleted}")
 check(os.path.exists(b_path), "手动改为保留的 2 必须原样存在")
 check(os.path.exists(os.path.join(BASE, "c", "unique.txt")),
       "未参与任何重复组的文件必须原样存在")
-check(app.item_state[a_cid] is False and
-      app.tree.set(a_cid, "chk") == "已删", "已删文件在列表中应显示「已删」")
+check(not app.tree.exists(a_cid),
+      "v1.6：已删文件行应从列表中移除（组内只剩保留份时整组清理）")
 
 # ---- 步骤 3：整组全标删除（安全锁，默认不允许删空）----
 g2 = app.groups[0]
@@ -89,9 +92,10 @@ check(all(os.path.exists(p) for _, p in g2["children"]) and not deleted,
 # ---- 步骤 4：显式勾选「允许整组删空」后，严格按实际标记执行 ----
 app.allow_wipe.set(True)
 deleted.clear()
+expected = sorted(p for _, p in g2["children"])   # 删除前捕获（删除后组会被清理）
 app.delete_selected()
 root.update()
-check(sorted(deleted) == sorted(p for _, p in g2["children"]),
+check(sorted(deleted) == expected,
       f"勾选允许整组删空后应按实际标记全删，实际 {deleted}")
 
 print()

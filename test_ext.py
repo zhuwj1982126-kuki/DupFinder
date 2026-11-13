@@ -27,7 +27,7 @@ w("a/c1.pdf", PDF); w("b/c2.pdf", PDF)
 root = tk.Tk()
 app = D.App(root)
 app.dirs.insert("end", BASE)
-app.min_kb.set("0")     # 文件较小，调低阈值让 pdf(1.5KB) 也入选
+app.min_mode.set("custom"); app.min_mb_custom.set("0")     # 文件较小，调低阈值让 pdf(1.5KB) 也入选
 
 app.start_scan()
 t = time.time()
@@ -116,10 +116,19 @@ check(jpg_left == 1, f".jpg 按默认每组留 1 份，应剩 1 份，实际剩 
 txt_left = sum(1 for n in ("a/b1.txt", "b/b2.txt") if exists(n))
 check(txt_left == 1, f".txt 冗余删除后应剩保留的 1 份，实际剩 {txt_left}")
 
-# ---- 面板在删除后同步刷新 ----
-info = app._ext_rows.get(".pdf")
-check(info is not None and info.cget("text").startswith("删 0/1"),
-      f"删除后 .pdf 面板统计应显示「删 0/1 份」，实际「{info.cget('text')}」")
+# ---- 面板在删除后同步刷新（v1.6：冗余份清零的扩展名整行移除）----
+check(app._ext_frames.get(".jpg") is None and app._ext_rows.get(".jpg") is None,
+      "删除后 .jpg 冗余份清零，面板行应被整行移除")
+check(app._ext_rows.get(".txt") is None,
+      "删除后 .txt 冗余份清零，面板行应被移除")
+check(app._ext_frames.get(".pdf") is not None,
+      ".pdf 冗余份仍在（未删除），面板行应保留")
+st_pdf = app._ext_stats().get(".pdf", (0, 0, 0))
+check(st_pdf[1] >= 1, f".pdf 应仍有待处理文件，实际 {st_pdf[1]}")
+check("删除" in app.ext_sum_lbl.cget("text")
+      or "已选" in app.ext_sum_lbl.cget("text")
+      or "未选择" in app.ext_sum_lbl.cget("text"),
+      f"共享信息区应有状态文字，实际「{app.ext_sum_lbl.cget('text')}」")
 
 root.update()
 root.after(200, root.destroy)

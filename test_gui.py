@@ -30,7 +30,7 @@ w("sub0/readme.txt", b"r" * 3000)         # 同大小不同内容，不应与 no
 root = tk.Tk()
 app = D.App(root)
 app.dirs.insert("end", BASE)
-app.min_kb.set("1")
+app.min_mode.set("custom"); app.min_mb_custom.set("0")
 
 print("默认模式 =", app.mode.get(), " 哈希核验 =", app.verify.get())
 
@@ -129,8 +129,11 @@ if os.path.exists(os.path.join(BASE, "dir0", "other.jpg")):
 check(remain == 1, f"整组全选删除后 photo 组应恰好剩 1 份（安全锁），实际 {remain}")
 notes_left = sum(1 for i in range(3) if os.path.exists(os.path.join(BASE, f"sub{i}", "notes.txt")))
 check(notes_left == 1, f"整组全选删除后 notes 组应恰好剩 1 份（安全锁），实际 {notes_left}")
-kept_rows = [c for c in app.tree.get_children(photo_parent) if app.tree.set(c, "chk") == D.KEEP_MARK]
-check(len(kept_rows) == 1, f"自动保留下来的行界面应显示「保留」，实际 {len(kept_rows)} 行")
+# v1.6：删除完成后列表自动清理——只剩保留份的组整组移除
+check(not app.tree.exists(photo_parent),
+      "photo 组删除后只剩保留份，整组应从列表移除")
+live_groups = [g for g in app.groups if g["children"]]
+check(len(live_groups) == 0, f"所有冗余份已删完的组都应被清理，剩余组数 {len(live_groups)}")
 
 root.update()
 root.after(200, root.destroy)
